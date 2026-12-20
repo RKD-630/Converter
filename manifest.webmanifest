@@ -1,0 +1,19 @@
+{
+  "name": "DocScan Pro – Document Scanner & PDF",
+  "short_name": "DocScan Pro",
+  "description": "Scan documents with your mobile camera, free-crop corners, enhance crystal clear, and save as PDF or HD Image.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "theme_color": "#7B5EA7",
+  "background_color": "#0b0b1a",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

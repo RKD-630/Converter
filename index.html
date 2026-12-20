@@ -4,7 +4,13 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <meta name="description" content="DocScan Pro – Scan documents with your mobile camera, auto-crop, adjust, and export as PDF instantly." />
+  <meta name="theme-color" content="#7B5EA7" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>DocScan Pro – Document to PDF Converter</title>
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="icon.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Outfit:wght@400;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="style.css" />
@@ -91,6 +97,7 @@
         Import from Gallery
       </button>
       <input type="file" id="galleryInput" accept="image/*" multiple hidden />
+      <input type="file" id="cameraFallbackInput" accept="image/*" capture="environment" hidden />
     </div>
     <div id="pdfReadyBanner" class="pdf-ready-banner hidden">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
@@ -102,15 +109,18 @@
         SCREEN 2 – CAMERA VIEWFINDER
   ══════════════════════════════════════════════════════ -->
   <section id="screenCamera" class="screen">
-    <div class="viewfinder-wrap">
-      <video id="cameraVideo" autoplay playsinline muted></video>
-      <canvas id="overlayCanvas" class="overlay-canvas"></canvas>
-      <div class="doc-detect-ring" id="detectRing"></div>
-      <div class="vf-corners">
-        <div class="vf-c tl"></div><div class="vf-c tr"></div>
-        <div class="vf-c bl"></div><div class="vf-c br"></div>
+    <div class="viewfinder-wrap" id="viewfinderWrap">
+      <div class="vf-frame" id="vfFrame">
+        <video id="cameraVideo" autoplay playsinline muted></video>
+        <canvas id="overlayCanvas" class="overlay-canvas"></canvas>
+        <div class="doc-detect-ring" id="detectRing"></div>
+        <div class="vf-corners">
+          <div class="vf-c tl"></div><div class="vf-c tr"></div>
+          <div class="vf-c bl"></div><div class="vf-c br"></div>
+        </div>
+        <button id="btnCamRatio" class="vf-ratio-pill" title="Capture Aspect Ratio">9:16</button>
+        <div class="detect-label" id="detectLabel">Searching for document…</div>
       </div>
-      <div class="detect-label" id="detectLabel">Searching for document…</div>
     </div>
     <div class="cam-toolbar">
       <button id="btnCamClose" class="cam-ctrl ghost">
@@ -133,9 +143,10 @@
       <button id="btnEditBack" class="icon-btn">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="15 18 9 12 15 6"/></svg>
       </button>
-      <span class="edit-title">Adjust</span>
-      <div style="display: flex; gap: 8px;">
-        <button id="btnMakeFile" class="icon-btn" style="padding:4px 10px; font-size:14px; background:var(--accent-grad); color:#fff;">Make PDF</button>
+      <span class="edit-title" id="editTitle">Adjust</span>
+      <div class="edit-header-btns">
+        <button id="btnSaveDoc" class="icon-btn save-btn" title="Save Image or PDF">Save</button>
+        <button id="btnMakeFile" class="icon-btn accent" title="Export PDF">Make PDF</button>
         <button id="btnAddToDoc" class="icon-btn accent">Add</button>
       </div>
     </div>
@@ -147,6 +158,8 @@
         Rotate 90°
       </button>
       <canvas id="editCanvas"></canvas>
+      <!-- Zoom magnifier loupe while dragging crop corners -->
+      <canvas id="cropLoupe" class="crop-loupe hidden" width="128" height="128"></canvas>
       <!-- 4-Corner Perspective Crop overlay -->
       <div id="cropOverlay" class="crop-overlay hidden">
         <svg id="cropSVG" class="crop-svg">
@@ -164,10 +177,10 @@
           <line id="g3" stroke="rgba(0,212,255,.3)" stroke-width="1"/>
           <line id="g4" stroke="rgba(0,212,255,.3)" stroke-width="1"/>
           <!-- Corner handles: tl=1, tr=2, br=3, bl=4 -->
-          <g class="ch" id="chTL" data-c="tl"><circle r="22" class="ch-hit"/><circle r="9" class="ch-ring"/><circle r="5" class="ch-dot"/><text class="ch-lbl" dy="4">1</text></g>
-          <g class="ch" id="chTR" data-c="tr"><circle r="22" class="ch-hit"/><circle r="9" class="ch-ring"/><circle r="5" class="ch-dot"/><text class="ch-lbl" dy="4">2</text></g>
-          <g class="ch" id="chBR" data-c="br"><circle r="22" class="ch-hit"/><circle r="9" class="ch-ring"/><circle r="5" class="ch-dot"/><text class="ch-lbl" dy="4">3</text></g>
-          <g class="ch" id="chBL" data-c="bl"><circle r="22" class="ch-hit"/><circle r="9" class="ch-ring"/><circle r="5" class="ch-dot"/><text class="ch-lbl" dy="4">4</text></g>
+          <g class="ch" id="chTL" data-c="tl"><circle r="28" class="ch-hit"/><circle r="11" class="ch-ring"/><circle r="6" class="ch-dot"/><text class="ch-lbl" dy="3.5">1</text></g>
+          <g class="ch" id="chTR" data-c="tr"><circle r="28" class="ch-hit"/><circle r="11" class="ch-ring"/><circle r="6" class="ch-dot"/><text class="ch-lbl" dy="3.5">2</text></g>
+          <g class="ch" id="chBR" data-c="br"><circle r="28" class="ch-hit"/><circle r="11" class="ch-ring"/><circle r="6" class="ch-dot"/><text class="ch-lbl" dy="3.5">3</text></g>
+          <g class="ch" id="chBL" data-c="bl"><circle r="28" class="ch-hit"/><circle r="11" class="ch-ring"/><circle r="6" class="ch-dot"/><text class="ch-lbl" dy="3.5">4</text></g>
         </svg>
       </div>
       <!-- Text overlay layer -->
@@ -183,30 +196,48 @@
 
     <!-- ADJUST panel -->
     <div id="panelAdjust" class="tool-panel active">
-      <div class="sliders-grid">
-        <div class="slider-item">
-          <label>Brightness <span id="valBrightness">0</span></label>
-          <input type="range" id="slBrightness" min="-100" max="100" value="0" class="styled-range" />
+      <div class="adj-mode-row" id="adjModeRow">
+        <button class="adj-mode-btn active" data-adj="brightness">
+          <span class="adj-name">Brightness</span>
+          <span class="adj-val" id="valBrightness">0</span>
+        </button>
+        <button class="adj-mode-btn" data-adj="contrast">
+          <span class="adj-name">Contrast</span>
+          <span class="adj-val" id="valContrast">0</span>
+        </button>
+        <button class="adj-mode-btn" data-adj="darkness">
+          <span class="adj-name">Darkness</span>
+          <span class="adj-val" id="valDarkness">0</span>
+        </button>
+        <button class="adj-mode-btn" data-adj="sharpness">
+          <span class="adj-name">Sharpness</span>
+          <span class="adj-val" id="valSharpness">0</span>
+        </button>
+      </div>
+      <div class="vol-control-card">
+        <div class="vol-header">
+          <div class="vol-title-wrap">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+            <span id="activeAdjLabel">Brightness</span>
+            <span class="vol-badge" id="activeAdjValue">0</span>
+          </div>
+          <button type="button" id="btnAdjReset" class="vol-reset-btn">Reset</button>
         </div>
-        <div class="slider-item">
-          <label>Contrast <span id="valContrast">0</span></label>
-          <input type="range" id="slContrast" min="-100" max="100" value="0" class="styled-range" />
-        </div>
-        <div class="slider-item">
-          <label>Darkness <span id="valDarkness">0</span></label>
-          <input type="range" id="slDarkness" min="0" max="100" value="0" class="styled-range" />
-        </div>
-        <div class="slider-item">
-          <label>Sharpness <span id="valSharpness">0</span></label>
-          <input type="range" id="slSharpness" min="0" max="10" value="0" class="styled-range" />
+        <div class="vol-bar-row">
+          <button type="button" id="btnAdjDec" class="vol-step-btn" aria-label="Decrease">−</button>
+          <div class="vol-slider-wrap">
+            <input type="range" id="slMasterAdj" min="-100" max="100" value="0" class="vol-range" />
+          </div>
+          <button type="button" id="btnAdjInc" class="vol-step-btn" aria-label="Increase">+</button>
         </div>
       </div>
       <div class="preset-chips">
-        <button class="chip" onclick="applyPreset('original')">Original</button>
-        <button class="chip" onclick="applyPreset('magic')">Magic Color</button>
-        <button class="chip" onclick="applyPreset('grayscale')">Grayscale</button>
-        <button class="chip" onclick="applyPreset('bw')">B&W</button>
-        <button class="chip" onclick="applyPreset('enhance')">Enhance</button>
+        <button class="chip active" data-preset="original" onclick="applyPreset('original')">Original</button>
+        <button class="chip" data-preset="crystal" onclick="applyPreset('crystal')">Crystal Clear</button>
+        <button class="chip" data-preset="magic" onclick="applyPreset('magic')">Magic Color</button>
+        <button class="chip" data-preset="grayscale" onclick="applyPreset('grayscale')">Grayscale</button>
+        <button class="chip" data-preset="bw" onclick="applyPreset('bw')">B&W</button>
+        <button class="chip" data-preset="enhance" onclick="applyPreset('enhance')">Enhance</button>
       </div>
     </div>
 
@@ -231,6 +262,10 @@
           Apply Crop
         </button>
       </div>
+      <label class="crop-clear-toggle">
+        <input type="checkbox" id="chkCrystalClear" checked />
+        <span>Crystal Clear Document (sharpen &amp; clean background on crop)</span>
+      </label>
     </div>
 
     <!-- TEXT panel -->
@@ -289,11 +324,12 @@
       </button>
     </div>
     <div id="pagesGrid" class="pages-grid"></div>
-    <div class="pages-footer">
+    <div class="pages-footer pages-footer-row">
       <button id="btnAddMorePages" class="action-btn secondary">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-        Add More Pages
+        Add More
       </button>
+      <button id="btnClearPages" class="action-btn ghost">Clear All</button>
     </div>
   </section>
 
@@ -330,6 +366,35 @@
       <span class="progress-pct" id="progressPct">0%</span>
     </div>
     <p id="progressLabel">Generating PDF…</p>
+  </div>
+</div>
+
+<div id="modalSaveOptions" class="modal-backdrop hidden">
+  <div class="modal">
+    <div class="modal-icon cam-icon">
+      <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+    </div>
+    <h2>Save Document</h2>
+    <p>Choose how to save your crystal clear document on Web or Mobile APK.</p>
+    <div class="modal-btns">
+      <button id="btnSaveImgJPG" class="action-btn primary sm">Save Image (HD JPG)</button>
+      <button id="btnSaveImgPNG" class="action-btn secondary sm">Save Image (Lossless PNG)</button>
+      <button id="btnSaveAsPDF" class="action-btn secondary sm">Save as PDF</button>
+      <button id="btnShareCurrent" class="action-btn secondary sm">Share / Open in App</button>
+      <button id="btnSaveOptClose" class="action-btn ghost sm">Cancel</button>
+    </div>
+  </div>
+</div>
+
+<div id="modalSaveReady" class="modal-backdrop hidden">
+  <div class="modal">
+    <h2>File Ready to Save</h2>
+    <p id="saveReadyInfo">Your file is ready.</p>
+    <div class="modal-btns">
+      <button id="btnModalDownload" class="action-btn primary sm">Download to Device</button>
+      <button id="btnModalShare" class="action-btn secondary sm">Share / Save via Phone</button>
+      <button id="btnModalSaveClose" class="action-btn ghost sm">Done</button>
+    </div>
   </div>
 </div>
 
