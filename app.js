@@ -25,6 +25,8 @@ const state = {
   preset: 'original',
   activeAdj: 'brightness',
   captureRatioIdx: 0,   // default 0 => 9:16
+  pagesView: 'grid',    // 'grid' | 'list'
+  editingPageIndex: null,
   // Normalized [0..1] corner coordinates relative to displayed (rotated) canvas
   corners: {
     tl: { x: 0.06, y: 0.06 },
@@ -67,6 +69,13 @@ const editTitle = $('editTitle'), chkCrystalClear = $('chkCrystalClear');
 const cropSVG = $('cropSVG'), maskPoly = $('maskPoly'), cropBorder = $('cropBorder');
 const maskBg = $('maskBg'), darkRect = $('darkRect');
 const chEls = { tl: $('chTL'), tr: $('chTR'), br: $('chBR'), bl: $('chBL') };
+const ehEls = { top: $('ehTop'), right: $('ehRight'), bottom: $('ehBottom'), left: $('ehLeft') };
+const EDGE_PAIRS = {
+  top: ['tl', 'tr'],
+  right: ['tr', 'br'],
+  bottom: ['br', 'bl'],
+  left: ['bl', 'tl']
+};
 
 // Splash
 setTimeout(() => {
@@ -98,8 +107,41 @@ $('btnThemeToggle').addEventListener('click', () => {
   }
 });
 
-// HOME
-$('btnCamera').addEventListener('click', () => modalPerm.classList.remove('hidden'));
+// HOME & ONE-TIME CAMERA PERMISSION
+const CAM_PERM_KEY = 'docscan_cam_permitted';
+
+function hasSavedCamPerm() {
+  try { return localStorage.getItem(CAM_PERM_KEY) === '1'; } catch (_) { return false; }
+}
+function setSavedCamPerm(val) {
+  try {
+    if (val) localStorage.setItem(CAM_PERM_KEY, '1');
+    else localStorage.removeItem(CAM_PERM_KEY);
+  } catch (_) {}
+}
+
+async function requestCameraOpen() {
+  let browserGranted = false;
+  if (navigator.permissions?.query) {
+    try {
+      const status = await navigator.permissions.query({ name: 'camera' });
+      if (status.state === 'granted') {
+        browserGranted = true;
+        setSavedCamPerm(true);
+      } else if (status.state === 'denied') {
+        setSavedCamPerm(false);
+      }
+    } catch (_) {}
+  }
+
+  if (browserGranted || hasSavedCamPerm()) {
+    await startCamera();
+  } else {
+    modalPerm.classList.remove('hidden');
+  }
+}
+
+$('btnCamera').addEventListener('click', requestCameraOpen);
 $('btnGallery').addEventListener('click', () => $('galleryInput').click());
 
 async function normalizeImageSize(dataURL, maxSide = MAX_HD_SIDE) {
@@ -123,18 +165,79 @@ function readFileAsDataURL(file) {
   });
 }
 
+function readFileAsArrayBuffer(file) {
+  return new Promise((res, rej) => {
+    const r = new FileReader();
+    r.onload = ev => res(ev.target.result);
+    r.onerror = rej;
+    r.readAsArrayBuffer(file);
+  });
+}
+
+async function importPDFFileToDataURLs(file) {
+  if (!window.pdfjsLib) {
+    throw new Error('PDF reader library not loaded');
+  }
+  window.pdfjsLib.GlobalWorkerOptions.workerSrc =
+    'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+  const buf = await readFileAsArrayBuffer(file);
+  const pdf = await window.pdfjsLib.getDocument({ data: buf }).promise;
+  const pages = [];
+  for (let p = 1; p <= pdf.numPages; p++) {
+    updateProgress(Math.round((p / pdf.numPages) * 100), `Importing PDF page ${p} of ${pdf.numPages}…`);
+    await tick();
+    const page = await pdf.getPage(p);
+    const vp1 = page.getViewport({ scale: 1 });
+    const scale = Math.min(2.5, MAX_HD_SIDE / Math.max(vp1.width, vp1.height));
+    const vp = page.getViewport({ scale });
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(vp.width);
+    canvas.height = Math.round(vp.height);
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    await page.render({ canvasContext: ctx, viewport: vp }).promise;
+    pages.push({ dataURL: canvas.toDataURL('image/jpeg', 0.94), name: `${file.name} · p${p}` });
+  }
+  return pages;
+}
+
+let pendingAddPromise = null;
+
 $('galleryInput').addEventListener('change', async e => {
   const files = [...e.target.files];
   if (!files.length) return;
   e.target.value = '';
-  const rawResults = await Promise.all(files.map(readFileAsDataURL));
-  const results = await Promise.all(rawResults.map(d => normalizeImageSize(d)));
-  toast(`${results.length} image(s) loaded`, 'success');
-  if (results.length === 1) {
-    showScreen('edit');
-    await loadIntoEditor(results[0], { autoStartCrop: true });
-  } else {
-    results.forEach(d => state.pages.push({ dataURL: d }));
+
+  if (pendingAddPromise) {
+    try { await pendingAddPromise; } catch (_) {}
+    pendingAddPromise = null;
+  }
+
+  const hasPDF = files.some(f => f.type === 'application/pdf' || /\.pdf$/i.test(f.name));
+  if (hasPDF) {
+    modalProgress.classList.remove('hidden');
+    updateProgress(0, 'Importing files…');
+    await tick();
+  }
+
+  try {
+    for (const file of files) {
+      if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name)) {
+        const pdfPages = await importPDFFileToDataURLs(file);
+        pdfPages.forEach(pg => state.pages.push(pg));
+      } else if (file.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|bmp)$/i.test(file.name)) {
+        const raw = await readFileAsDataURL(file);
+        const norm = await normalizeImageSize(raw);
+        state.pages.push({ dataURL: norm, name: file.name });
+      }
+    }
+  } finally {
+    if (hasPDF) modalProgress.classList.add('hidden');
+  }
+
+  if (state.pages.length) {
     updatePageBadge();
     renderPagesGrid();
     showScreen('pages');
@@ -147,6 +250,8 @@ $('cameraFallbackInput').addEventListener('change', async e => {
   if (!file) return;
   const raw = await readFileAsDataURL(file);
   const normalized = await normalizeImageSize(raw);
+  state.editingPageIndex = null;
+  $('btnAddToDoc').textContent = 'Add';
   showScreen('edit');
   await loadIntoEditor(normalized, { autoStartCrop: true });
 });
@@ -154,11 +259,11 @@ $('cameraFallbackInput').addEventListener('change', async e => {
 // PERMISSION
 $('btnPermAllow').addEventListener('click', async () => {
   modalPerm.classList.add('hidden');
+  setSavedCamPerm(true);
   await startCamera();
 });
 $('btnPermDeny').addEventListener('click', () => {
   modalPerm.classList.add('hidden');
-  toast('Camera access denied', 'error');
 });
 
 // CAMERA
@@ -214,15 +319,16 @@ async function startCamera() {
     }
     cameraVideo.srcObject = state.stream;
     await cameraVideo.play();
+    setSavedCamPerm(true);
     showScreen('camera');
     updateViewfinderFrame();
     startDetection();
   } catch (err) {
+    if (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError') {
+      setSavedCamPerm(false);
+    }
     if (err.name === 'NotFoundError' || err.name === 'NotSupportedError' || err.name === 'SecurityError') {
-      toast('Using native camera fallback…');
       $('cameraFallbackInput').click();
-    } else {
-      toast('Camera: ' + err.message, 'error');
     }
   }
 }
@@ -283,6 +389,8 @@ $('btnCapture').addEventListener('click', async () => {
   c.getContext('2d').drawImage(v, sx, sy, sw, sh, 0, 0, sw, sh);
   stopCamera();
   const captured = await normalizeImageSize(c.toDataURL('image/jpeg', 0.96));
+  state.editingPageIndex = null;
+  $('btnAddToDoc').textContent = 'Add';
   showScreen('edit');
   await loadIntoEditor(captured, { autoStartCrop: true });
 });
@@ -992,6 +1100,13 @@ function refreshCropSVG() {
   setHandle(chEls.tr, tr);
   setHandle(chEls.br, br);
   setHandle(chEls.bl, bl);
+
+  // Midpoint points between adjacent corner dots
+  const mid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+  setHandle(ehEls.top, mid(tl, tr));
+  setHandle(ehEls.right, mid(tr, br));
+  setHandle(ehEls.bottom, mid(br, bl));
+  setHandle(ehEls.left, mid(bl, tl));
 }
 
 function enableCrop(keepExistingCorners = false) {
@@ -1119,6 +1234,88 @@ Object.values(chEls).forEach(el => {
   };
   el.addEventListener('pointerup', endDrag);
   el.addEventListener('pointercancel', endDrag);
+});
+
+// Edge midpoint dragging (adjusts the whole edge between two corner dots)
+let edgeDragState = null;
+Object.values(ehEls).forEach(el => {
+  const eKey = el.dataset.e;
+  el.addEventListener('pointerdown', e => {
+    e.preventDefault();
+    e.stopPropagation();
+    el.setPointerCapture(e.pointerId);
+    el.classList.add('active');
+    const [kA, kB] = EDGE_PAIRS[eKey];
+    const wr = cropOverlay.getBoundingClientRect();
+    edgeDragState = {
+      eKey,
+      kA,
+      kB,
+      startX: e.clientX - wr.left,
+      startY: e.clientY - wr.top,
+      startA: { ...state.corners[kA] },
+      startB: { ...state.corners[kB] }
+    };
+    const mx = (state.corners[kA].x + state.corners[kB].x) / 2;
+    const my = (state.corners[kA].y + state.corners[kB].y) / 2;
+    updateLoupe(mx, my);
+  });
+  el.addEventListener('pointermove', e => {
+    if (!edgeDragState || edgeDragState.eKey !== eKey) return;
+    e.preventDefault();
+    const wr = cropOverlay.getBoundingClientRect();
+    const W = wr.width || 1, H = wr.height || 1;
+    const { kA, kB, startX, startY, startA, startB } = edgeDragState;
+
+    const pAx = startA.x * W, pAy = startA.y * H;
+    const pBx = startB.x * W, pBy = startB.y * H;
+    const ex = pBx - pAx, ey = pBy - pAy;
+    const elen = Math.hypot(ex, ey);
+    if (elen < 1) return;
+
+    // Visual perpendicular normal vector
+    const nxu = -ey / elen, nyu = ex / elen;
+    const dx = (e.clientX - wr.left) - startX;
+    const dy = (e.clientY - wr.top) - startY;
+    let t = dx * nxu + dy * nyu;
+
+    // Keep both corner endpoints within [0..1] image bounds
+    let tMin = -Infinity, tMax = Infinity;
+    const sx = nxu / W, sy = nyu / H;
+    [startA, startB].forEach(p => {
+      if (sx > 1e-7) {
+        tMin = Math.max(tMin, -p.x / sx);
+        tMax = Math.min(tMax, (1 - p.x) / sx);
+      } else if (sx < -1e-7) {
+        tMin = Math.max(tMin, (1 - p.x) / sx);
+        tMax = Math.min(tMax, -p.x / sx);
+      }
+      if (sy > 1e-7) {
+        tMin = Math.max(tMin, -p.y / sy);
+        tMax = Math.min(tMax, (1 - p.y) / sy);
+      } else if (sy < -1e-7) {
+        tMin = Math.max(tMin, (1 - p.y) / sy);
+        tMax = Math.min(tMax, -p.y / sy);
+      }
+    });
+    t = clamp(t, tMin, tMax);
+
+    const nextA = { x: clamp(startA.x + t * sx, 0, 1), y: clamp(startA.y + t * sy, 0, 1) };
+    const nextB = { x: clamp(startB.x + t * sx, 0, 1), y: clamp(startB.y + t * sy, 0, 1) };
+    const candidate = { ...state.corners, [kA]: nextA, [kB]: nextB };
+    if (isQuadValid(candidate)) {
+      state.corners = candidate;
+      refreshCropSVG();
+      updateLoupe((nextA.x + nextB.x) / 2, (nextA.y + nextB.y) / 2);
+    }
+  });
+  const endEdgeDrag = () => {
+    el.classList.remove('active');
+    edgeDragState = null;
+    cropLoupe.classList.add('hidden');
+  };
+  el.addEventListener('pointerup', endEdgeDrag);
+  el.addEventListener('pointercancel', endEdgeDrag);
 });
 
 // Perspective warp helpers
@@ -1396,22 +1593,42 @@ async function renderFinalHDPageDataURL() {
   return fc.toDataURL('image/jpeg', 0.95);
 }
 
-async function addCurrentPageToDoc(navigateHome = true) {
+async function addCurrentPageToDoc(navigateAfter = true) {
   const pageURL = await renderFinalHDPageDataURL();
-  state.pages.push({ dataURL: pageURL });
+  const wasEditing = state.editingPageIndex !== null && state.pages[state.editingPageIndex];
+  if (wasEditing) {
+    state.pages[state.editingPageIndex].dataURL = pageURL;
+    state.editingPageIndex = null;
+    $('btnAddToDoc').textContent = 'Add';
+  } else {
+    state.pages.push({ dataURL: pageURL });
+  }
   updatePageBadge();
   renderPagesGrid();
-  if (navigateHome) {
+  if (navigateAfter) {
     hideCrop();
-    showScreen('home');
+    showScreen('pages');
   }
 }
 
-$('btnAddToDoc').addEventListener('click', () => addCurrentPageToDoc(true));
+$('btnAddToDoc').addEventListener('click', () => {
+  if (!state.currentImage) return;
+  const isAddingNew = state.editingPageIndex === null;
+  pendingAddPromise = addCurrentPageToDoc(true).finally(() => {
+    pendingAddPromise = null;
+  });
+  if (isAddingNew) {
+    // Trigger synchronously within click gesture so mobile browsers allow opening the picker
+    $('galleryInput').click();
+  }
+});
 
 $('btnEditBack').addEventListener('click', () => {
+  const wasEditing = state.editingPageIndex !== null;
+  state.editingPageIndex = null;
+  $('btnAddToDoc').textContent = 'Add';
   hideCrop();
-  showScreen('home');
+  showScreen(wasEditing ? 'pages' : 'home');
 });
 
 $('btnMakeFile').addEventListener('click', async () => {
@@ -1419,30 +1636,106 @@ $('btnMakeFile').addEventListener('click', async () => {
   await generatePDF();
 });
 
-// PAGES
+// PAGES (Grid / List view, Reorder, Click-to-Edit)
+const ICON_LIST = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><circle cx="3.5" cy="6" r="1"/><circle cx="3.5" cy="12" r="1"/><circle cx="3.5" cy="18" r="1"/></svg> List';
+const ICON_GRID = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg> Grid';
+
+function updateViewToggleButton() {
+  $('btnViewToggle').innerHTML = state.pagesView === 'grid' ? ICON_LIST : ICON_GRID;
+  pagesGrid.classList.toggle('list-view', state.pagesView === 'list');
+}
+
+function movePage(fromIdx, toIdx) {
+  if (toIdx < 0 || toIdx >= state.pages.length || fromIdx === toIdx) return;
+  const [item] = state.pages.splice(fromIdx, 1);
+  state.pages.splice(toIdx, 0, item);
+  renderPagesGrid();
+}
+
+async function openPageInEditor(index) {
+  const pg = state.pages[index];
+  if (!pg) return;
+  state.editingPageIndex = index;
+  $('btnAddToDoc').textContent = 'Save';
+  showScreen('edit');
+  await loadIntoEditor(pg.dataURL, { autoStartCrop: false });
+}
+
 function updatePageBadge() {
   pageBadge.textContent = state.pages.length;
   pageCount.textContent = state.pages.length;
 }
 
+let dragSrcIdx = null;
 function renderPagesGrid() {
+  updateViewToggleButton();
   pagesGrid.innerHTML = '';
+  const isList = state.pagesView === 'list';
   state.pages.forEach((pg, i) => {
     const card = document.createElement('div');
     card.className = 'page-card';
-    card.innerHTML = `<img src="${pg.dataURL}" alt="Page ${i + 1}"/><span class="page-num">Page ${i + 1}</span><button class="del-page" title="Delete">✕</button>`;
-    card.querySelector('.del-page').addEventListener('click', () => {
+    card.draggable = true;
+    const prevLbl = isList ? '↑' : '◀';
+    const nextLbl = isList ? '↓' : '▶';
+    card.innerHTML = `
+      <img src="${pg.dataURL}" alt="Page ${i + 1}"/>
+      <div class="page-meta">
+        <span class="page-meta-title">Page ${i + 1}</span>
+        <span class="page-meta-sub">${pg.name ? pg.name + ' · ' : ''}Tap image to edit</span>
+      </div>
+      <span class="page-num">Page ${i + 1}</span>
+      <div class="page-actions">
+        <button class="move-btn move-prev" title="Move earlier" ${i === 0 ? 'disabled' : ''}>${prevLbl}</button>
+        <button class="move-btn move-next" title="Move later" ${i === state.pages.length - 1 ? 'disabled' : ''}>${nextLbl}</button>
+        <button class="del-page" title="Delete">✕</button>
+      </div>`;
+
+    card.addEventListener('click', () => openPageInEditor(i));
+    card.querySelector('.move-prev').addEventListener('click', e => {
+      e.stopPropagation();
+      movePage(i, i - 1);
+    });
+    card.querySelector('.move-next').addEventListener('click', e => {
+      e.stopPropagation();
+      movePage(i, i + 1);
+    });
+    card.querySelector('.del-page').addEventListener('click', e => {
+      e.stopPropagation();
       state.pages.splice(i, 1);
       updatePageBadge();
       renderPagesGrid();
     });
+
+    card.addEventListener('dragstart', e => {
+      dragSrcIdx = i;
+      e.dataTransfer.effectAllowed = 'move';
+    });
+    card.addEventListener('dragover', e => {
+      e.preventDefault();
+      card.classList.add('drag-over');
+    });
+    card.addEventListener('dragleave', () => card.classList.remove('drag-over'));
+    card.addEventListener('drop', e => {
+      e.preventDefault();
+      card.classList.remove('drag-over');
+      if (dragSrcIdx !== null && dragSrcIdx !== i) {
+        movePage(dragSrcIdx, i);
+      }
+      dragSrcIdx = null;
+    });
+
     pagesGrid.appendChild(card);
   });
 }
 
+$('btnViewToggle').addEventListener('click', () => {
+  state.pagesView = state.pagesView === 'grid' ? 'list' : 'grid';
+  renderPagesGrid();
+});
 $('btnPages').addEventListener('click', () => { renderPagesGrid(); showScreen('pages'); });
 $('btnPagesBack').addEventListener('click', () => showScreen('home'));
-$('btnAddMorePages').addEventListener('click', () => showScreen('home'));
+$('btnImportMore').addEventListener('click', () => $('galleryInput').click());
+$('btnAddMorePages').addEventListener('click', requestCameraOpen);
 
 // HD PDF
 $('btnDownloadPDF').addEventListener('click', generatePDF);
