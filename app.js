@@ -60,7 +60,7 @@ const cropOverlay = $('cropOverlay'), textLayer = $('textLayer'), cropLoupe = $(
 const detectRing = $('detectRing'), detectLabel = $('detectLabel');
 const modalPerm = $('modalPermission'), modalProgress = $('modalProgress');
 const progressCircle = $('progressCircle'), progressPct = $('progressPct'), progressLabel = $('progressLabel');
-const pagesGrid = $('pagesGrid'), pageBadge = $('pageBadge'), pageCount = $('pageCount'), pdfReadyBanner = $('pdfReadyBanner');
+const pagesGrid = $('pagesGrid'), pageBadge = $('pageBadge'), pageCount = $('pageCount');
 const editTitle = $('editTitle'), chkCrystalClear = $('chkCrystalClear');
 
 // SVG elements for crop
@@ -75,9 +75,6 @@ setTimeout(() => {
     splash.classList.add('hidden');
     app.classList.remove('hidden');
   }, 500);
-  if ('serviceWorker' in navigator && (location.protocol === 'http:' || location.protocol === 'https:')) {
-    navigator.serviceWorker.register('./sw.js').catch(() => {});
-  }
 }, 2200);
 
 function showScreen(n) {
@@ -85,13 +82,7 @@ function showScreen(n) {
   screens[n].classList.add('active');
 }
 
-function toast(msg, type = '') {
-  const el = document.createElement('div');
-  el.className = `toast ${type}`;
-  el.textContent = msg;
-  $('toastContainer').appendChild(el);
-  setTimeout(() => el.remove(), 2800);
-}
+function toast() {}
 
 const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
 
@@ -110,7 +101,6 @@ $('btnThemeToggle').addEventListener('click', () => {
 // HOME
 $('btnCamera').addEventListener('click', () => modalPerm.classList.remove('hidden'));
 $('btnGallery').addEventListener('click', () => $('galleryInput').click());
-pdfReadyBanner.addEventListener('click', () => { renderPagesGrid(); showScreen('pages'); });
 
 async function normalizeImageSize(dataURL, maxSide = MAX_HD_SIDE) {
   const img = await loadImg(dataURL);
@@ -1359,7 +1349,7 @@ function makeDraggable(el) {
 }
 
 // Bake full-resolution rotation, filters, preset, and text overlays for PDF/Page export
-async function renderFinalHDPageDataURL(mimeType = 'image/jpeg', quality = 0.95) {
+async function renderFinalHDPageDataURL() {
   const fc = await buildFullResRotatedCanvas(state.hdImage, state.rotation);
   const fctx = fc.getContext('2d', { willReadFrequently: true });
 
@@ -1403,7 +1393,7 @@ async function renderFinalHDPageDataURL(mimeType = 'image/jpeg', quality = 0.95)
     });
   }
 
-  return fc.toDataURL(mimeType, quality);
+  return fc.toDataURL('image/jpeg', 0.95);
 }
 
 async function addCurrentPageToDoc(navigateHome = true) {
@@ -1411,8 +1401,6 @@ async function addCurrentPageToDoc(navigateHome = true) {
   state.pages.push({ dataURL: pageURL });
   updatePageBadge();
   renderPagesGrid();
-  pdfReadyBanner.classList.remove('hidden');
-  toast('Page added in HD!', 'success');
   if (navigateHome) {
     hideCrop();
     showScreen('home');
@@ -1431,267 +1419,6 @@ $('btnMakeFile').addEventListener('click', async () => {
   await generatePDF();
 });
 
-// ═══ UNIVERSAL SAVE (WEB + ANDROID APK / WEBVIEW / CAPACITOR / CORDOVA) ═══
-const modalSaveOptions = $('modalSaveOptions');
-const modalSaveReady = $('modalSaveReady');
-let pendingSavePayload = null;
-
-function makeTimestampName(prefix, ext) {
-  const d = new Date();
-  const p = n => String(n).padStart(2, '0');
-  return `${prefix}_${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}.${ext}`;
-}
-
-function isAndroidWebView() {
-  return /; wv\)|Android.*Version\/\d+\.\d+/i.test(navigator.userAgent || '') ||
-    Boolean(window.Android || window.AndroidInterface || window.Capacitor || window.cordova || window.ReactNativeWebView || window.flutter_inappwebview);
-}
-
-function blobToDataURL(blob) {
-  return new Promise((res, rej) => {
-    const r = new FileReader();
-    r.onload = () => res(r.result);
-    r.onerror = rej;
-    r.readAsDataURL(blob);
-  });
-}
-
-function dataURLToBlob(dataURL) {
-  const [head, body] = dataURL.split(',');
-  const mime = (head.match(/data:([^;]+)/) || [])[1] || 'application/octet-stream';
-  const bin = atob(body);
-  const arr = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
-  return new Blob([arr], { type: mime });
-}
-
-function triggerAnchorDownload(href, filename) {
-  const a = document.createElement('a');
-  a.href = href;
-  a.download = filename;
-  a.rel = 'noopener';
-  a.style.display = 'none';
-  document.body.appendChild(a);
-  a.click();
-  setTimeout(() => a.remove(), 400);
-}
-
-async function tryNativeAPKSave(base64Data, dataURL, blob, filename, mimeType) {
-  // 1. Capacitor Android/iOS APK
-  const cap = window.Capacitor;
-  if (cap?.isNativePlatform?.() && cap.Plugins?.Filesystem) {
-    try {
-      const { Filesystem, Share } = cap.Plugins;
-      const saved = await Filesystem.writeFile({
-        path: `DocScanPro/${filename}`,
-        data: base64Data,
-        directory: 'DOCUMENTS',
-        recursive: true
-      });
-      toast(`Saved to Documents/DocScanPro/${filename}`, 'success');
-      if (Share?.share && saved?.uri) {
-        await Share.share({ title: filename, url: saved.uri }).catch(() => {});
-      }
-      return true;
-    } catch (e) {
-      // Fallback to cache + Share sheet on scoped storage devices
-      if (cap.Plugins?.Share) {
-        try {
-          const savedCache = await cap.Plugins.Filesystem.writeFile({
-            path: filename,
-            data: base64Data,
-            directory: 'CACHE'
-          });
-          await cap.Plugins.Share.share({ title: filename, url: savedCache.uri });
-          return true;
-        } catch (_) {}
-      }
-    }
-  }
-
-  // 2. Cordova APK
-  if (window.cordova?.file && window.resolveLocalFileSystemURL) {
-    const dir = window.cordova.file.externalRootDirectory
-      ? window.cordova.file.externalRootDirectory + 'Download/'
-      : (window.cordova.file.externalDataDirectory || window.cordova.file.dataDirectory);
-    if (dir) {
-      const ok = await new Promise(resolve => {
-        window.resolveLocalFileSystemURL(dir, dirEntry => {
-          dirEntry.getFile(filename, { create: true, exclusive: false }, fileEntry => {
-            fileEntry.createWriter(writer => {
-              writer.onwriteend = () => resolve(true);
-              writer.onerror = () => resolve(false);
-              writer.write(blob);
-            }, () => resolve(false));
-          }, () => resolve(false));
-        }, () => resolve(false));
-      });
-      if (ok) {
-        toast(`Saved ${filename} to Downloads`, 'success');
-        return true;
-      }
-    }
-  }
-
-  // 3. Custom Android WebView JavascriptInterface bridges
-  const androidBridge = window.Android || window.AndroidInterface;
-  if (androidBridge) {
-    if (typeof androidBridge.saveFile === 'function') {
-      androidBridge.saveFile(base64Data, filename, mimeType);
-      toast(`Saved ${filename}`, 'success');
-      return true;
-    }
-    if (typeof androidBridge.downloadBase64 === 'function') {
-      androidBridge.downloadBase64(dataURL, filename, mimeType);
-      toast(`Saved ${filename}`, 'success');
-      return true;
-    }
-  }
-
-  // 4. React Native WebView / Flutter InAppWebView APK wrappers
-  if (window.ReactNativeWebView?.postMessage) {
-    window.ReactNativeWebView.postMessage(JSON.stringify({
-      type: 'SAVE_FILE',
-      filename,
-      mimeType,
-      base64: base64Data,
-      dataURL
-    }));
-    toast(`Sent ${filename} to app`, 'success');
-    return true;
-  }
-  if (window.flutter_inappwebview?.callHandler) {
-    try {
-      await window.flutter_inappwebview.callHandler('saveFile', { filename, mimeType, base64: base64Data, dataURL });
-      toast(`Saved ${filename}`, 'success');
-      return true;
-    } catch (_) {}
-  }
-
-  return false;
-}
-
-async function shareFileNative(blob, filename, mimeType) {
-  if (!navigator.share) return false;
-  try {
-    const file = new File([blob], filename, { type: mimeType });
-    if (navigator.canShare && !navigator.canShare({ files: [file] })) return false;
-    await navigator.share({ title: filename, files: [file] });
-    return true;
-  } catch (err) {
-    if (err?.name === 'AbortError') return true; // user cancelled share sheet cleanly
-    return false;
-  }
-}
-
-async function saveFileUniversal({ blob = null, dataURL = null, filename, mimeType, preferShare = false }) {
-  if (!blob && dataURL) blob = dataURLToBlob(dataURL);
-  if (!dataURL && blob) dataURL = await blobToDataURL(blob);
-  const base64Data = dataURL.split(',')[1] || '';
-
-  // Try APK native bridges first
-  if (await tryNativeAPKSave(base64Data, dataURL, blob, filename, mimeType)) {
-    return;
-  }
-
-  if (preferShare && await shareFileNative(blob, filename, mimeType)) {
-    toast('Shared successfully!', 'success');
-    return;
-  }
-
-  pendingSavePayload = { blob, dataURL, filename, mimeType };
-  const kb = Math.max(1, Math.round(blob.size / 1024));
-  $('saveReadyInfo').textContent = `${filename} (${kb} KB)`;
-
-  if (isAndroidWebView()) {
-    // Android WebView blocks blob: downloads; use data: URI + present native Share/Download modal
-    triggerAnchorDownload(dataURL, filename);
-    modalSaveReady.classList.remove('hidden');
-    return;
-  }
-
-  // Standard Desktop & Mobile Web download
-  const blobUrl = URL.createObjectURL(blob);
-  triggerAnchorDownload(blobUrl, filename);
-  setTimeout(() => URL.revokeObjectURL(blobUrl), 12000);
-  toast(`Saved ${filename}!`, 'success');
-}
-
-$('btnSaveDoc').addEventListener('click', () => {
-  if (!state.currentImage) {
-    toast('Scan or load an image first', 'error');
-    return;
-  }
-  modalSaveOptions.classList.remove('hidden');
-});
-
-$('btnSaveOptClose').addEventListener('click', () => modalSaveOptions.classList.add('hidden'));
-
-$('btnSaveImgJPG').addEventListener('click', async () => {
-  modalSaveOptions.classList.add('hidden');
-  toast('Preparing HD JPG…');
-  const dataURL = await renderFinalHDPageDataURL('image/jpeg', 0.95);
-  await saveFileUniversal({
-    dataURL,
-    filename: makeTimestampName('DocScan_HD', 'jpg'),
-    mimeType: 'image/jpeg'
-  });
-});
-
-$('btnSaveImgPNG').addEventListener('click', async () => {
-  modalSaveOptions.classList.add('hidden');
-  toast('Preparing Lossless PNG…');
-  const dataURL = await renderFinalHDPageDataURL('image/png');
-  await saveFileUniversal({
-    dataURL,
-    filename: makeTimestampName('DocScan_HD', 'png'),
-    mimeType: 'image/png'
-  });
-});
-
-$('btnSaveAsPDF').addEventListener('click', async () => {
-  modalSaveOptions.classList.add('hidden');
-  await addCurrentPageToDoc(false);
-  await generatePDF();
-});
-
-$('btnShareCurrent').addEventListener('click', async () => {
-  modalSaveOptions.classList.add('hidden');
-  const dataURL = await renderFinalHDPageDataURL('image/jpeg', 0.95);
-  await saveFileUniversal({
-    dataURL,
-    filename: makeTimestampName('DocScan_HD', 'jpg'),
-    mimeType: 'image/jpeg',
-    preferShare: true
-  });
-});
-
-$('btnModalDownload').addEventListener('click', () => {
-  if (!pendingSavePayload) return;
-  if (isAndroidWebView()) {
-    triggerAnchorDownload(pendingSavePayload.dataURL, pendingSavePayload.filename);
-  } else {
-    const url = URL.createObjectURL(pendingSavePayload.blob);
-    triggerAnchorDownload(url, pendingSavePayload.filename);
-    setTimeout(() => URL.revokeObjectURL(url), 12000);
-  }
-  toast(`Downloading ${pendingSavePayload.filename}…`, 'success');
-});
-
-$('btnModalShare').addEventListener('click', async () => {
-  if (!pendingSavePayload) return;
-  const ok = await shareFileNative(
-    pendingSavePayload.blob,
-    pendingSavePayload.filename,
-    pendingSavePayload.mimeType
-  );
-  if (!ok) {
-    toast('Share not supported in this WebView — use Download', 'error');
-  }
-});
-
-$('btnModalSaveClose').addEventListener('click', () => modalSaveReady.classList.add('hidden'));
-
 // PAGES
 function updatePageBadge() {
   pageBadge.textContent = state.pages.length;
@@ -1708,7 +1435,6 @@ function renderPagesGrid() {
       state.pages.splice(i, 1);
       updatePageBadge();
       renderPagesGrid();
-      if (!state.pages.length) pdfReadyBanner.classList.add('hidden');
     });
     pagesGrid.appendChild(card);
   });
@@ -1717,14 +1443,6 @@ function renderPagesGrid() {
 $('btnPages').addEventListener('click', () => { renderPagesGrid(); showScreen('pages'); });
 $('btnPagesBack').addEventListener('click', () => showScreen('home'));
 $('btnAddMorePages').addEventListener('click', () => showScreen('home'));
-$('btnClearPages').addEventListener('click', () => {
-  state.pages = [];
-  updatePageBadge();
-  renderPagesGrid();
-  pdfReadyBanner.classList.add('hidden');
-  toast('Pages cleared');
-  showScreen('home');
-});
 
 // HD PDF
 $('btnDownloadPDF').addEventListener('click', generatePDF);
@@ -1762,14 +1480,15 @@ async function generatePDF() {
     }
     updateProgress(100, 'Saving HD PDF…');
     await tick();
-    const pdfBlob = pdf.output('blob');
-    const filename = makeTimestampName('DocScan_HD', 'pdf');
+    pdf.save('DocScan_HD.pdf');
     modalProgress.classList.add('hidden');
-    await saveFileUniversal({
-      blob: pdfBlob,
-      filename,
-      mimeType: 'application/pdf'
-    });
+    toast('HD PDF downloaded!', 'success');
+    setTimeout(() => {
+      state.pages = [];
+      updatePageBadge();
+      renderPagesGrid();
+      showScreen('home');
+    }, 1200);
   } catch (err) {
     modalProgress.classList.add('hidden');
     toast('PDF error: ' + err.message, 'error');

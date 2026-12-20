@@ -4,13 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <meta name="description" content="DocScan Pro – Scan documents with your mobile camera, auto-crop, adjust, and export as PDF instantly." />
-  <meta name="theme-color" content="#7B5EA7" />
-  <meta name="mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>DocScan Pro – Document to PDF Converter</title>
-  <link rel="manifest" href="manifest.webmanifest" />
-  <link rel="icon" type="image/svg+xml" href="icon.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Outfit:wght@400;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="style.css" />
@@ -99,10 +93,6 @@
       <input type="file" id="galleryInput" accept="image/*" multiple hidden />
       <input type="file" id="cameraFallbackInput" accept="image/*" capture="environment" hidden />
     </div>
-    <div id="pdfReadyBanner" class="pdf-ready-banner hidden">
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
-      PDF ready! Tap download or continue scanning.
-    </div>
   </section>
 
   <!-- ══════════════════════════════════════════════════════
@@ -144,19 +134,14 @@
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="15 18 9 12 15 6"/></svg>
       </button>
       <span class="edit-title" id="editTitle">Adjust</span>
-      <div class="edit-header-btns">
-        <button id="btnSaveDoc" class="icon-btn save-btn" title="Save Image or PDF">Save</button>
-        <button id="btnMakeFile" class="icon-btn accent" title="Export PDF">Make PDF</button>
+      <div style="display: flex; gap: 8px;">
+        <button id="btnMakeFile" class="icon-btn" style="padding:4px 10px; font-size:14px; background:var(--accent-grad); color:#fff;">Make PDF</button>
         <button id="btnAddToDoc" class="icon-btn accent">Add</button>
       </div>
     </div>
 
     <!-- Canvas area -->
     <div class="canvas-wrapper" id="canvasWrapper">
-      <button class="crop-btn" id="btnRotate" style="position: absolute; bottom: 20px; right: 20px; z-index: 500; background: rgba(30, 30, 30, 0.7); backdrop-filter: blur(8px); box-shadow: 0 4px 12px rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.1);">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
-        Rotate 90°
-      </button>
       <canvas id="editCanvas"></canvas>
       <!-- Zoom magnifier loupe while dragging crop corners -->
       <canvas id="cropLoupe" class="crop-loupe hidden" width="128" height="128"></canvas>
@@ -256,10 +241,13 @@
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/></svg>
           Full Page
         </button>
-
-        <button class="crop-btn accent" id="btnApplyCrop">
+        <button class="crop-btn" id="btnRotate">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+          Rotate 90°
+        </button>
+        <button class="crop-btn accent crop-ok-btn" id="btnApplyCrop">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg>
-          Apply Crop
+          OK
         </button>
       </div>
       <label class="crop-clear-toggle">
@@ -324,12 +312,11 @@
       </button>
     </div>
     <div id="pagesGrid" class="pages-grid"></div>
-    <div class="pages-footer pages-footer-row">
+    <div class="pages-footer">
       <button id="btnAddMorePages" class="action-btn secondary">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-        Add More
+        Add More Pages
       </button>
-      <button id="btnClearPages" class="action-btn ghost">Clear All</button>
     </div>
   </section>
 
@@ -368,37 +355,6 @@
     <p id="progressLabel">Generating PDF…</p>
   </div>
 </div>
-
-<div id="modalSaveOptions" class="modal-backdrop hidden">
-  <div class="modal">
-    <div class="modal-icon cam-icon">
-      <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
-    </div>
-    <h2>Save Document</h2>
-    <p>Choose how to save your crystal clear document on Web or Mobile APK.</p>
-    <div class="modal-btns">
-      <button id="btnSaveImgJPG" class="action-btn primary sm">Save Image (HD JPG)</button>
-      <button id="btnSaveImgPNG" class="action-btn secondary sm">Save Image (Lossless PNG)</button>
-      <button id="btnSaveAsPDF" class="action-btn secondary sm">Save as PDF</button>
-      <button id="btnShareCurrent" class="action-btn secondary sm">Share / Open in App</button>
-      <button id="btnSaveOptClose" class="action-btn ghost sm">Cancel</button>
-    </div>
-  </div>
-</div>
-
-<div id="modalSaveReady" class="modal-backdrop hidden">
-  <div class="modal">
-    <h2>File Ready to Save</h2>
-    <p id="saveReadyInfo">Your file is ready.</p>
-    <div class="modal-btns">
-      <button id="btnModalDownload" class="action-btn primary sm">Download to Device</button>
-      <button id="btnModalShare" class="action-btn secondary sm">Share / Save via Phone</button>
-      <button id="btnModalSaveClose" class="action-btn ghost sm">Done</button>
-    </div>
-  </div>
-</div>
-
-<div id="toastContainer" class="toast-container"></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script src="app.js"></script>
